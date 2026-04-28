@@ -407,8 +407,25 @@ async def handle_audio(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         _set_job(context, None)
         return
 
-    # Step 8: Notify about any failed chunks (non-fatal).
+    # Step 8: Detect terminal (quota / auth) failures once, and otherwise
+    # notify per failed chunk (non-fatal).
     failed = [r for r in results if not r.success]
+    quota_hit = any(
+        r.error and "quota_exceeded" in r.error for r in failed
+    )
+    auth_hit = any(
+        r.error and "auth error" in r.error.lower() for r in failed
+    )
+    if quota_hit:
+        await _safe_edit(progress_msg, M.ERR_QUOTA_EXCEEDED, kb.error_keyboard())
+        _cleanup_job_dirs(job, settings, keep_output=False)
+        _set_job(context, None)
+        return
+    if auth_hit:
+        await _safe_edit(progress_msg, M.ERR_AUTH, kb.error_keyboard())
+        _cleanup_job_dirs(job, settings, keep_output=False)
+        _set_job(context, None)
+        return
     for r in failed:
         await chat.send_message(M.ERR_API_CHUNK.format(chunk_n=r.index))
 

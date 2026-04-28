@@ -15,7 +15,7 @@ from .utils import safe_rmtree
 log = logging.getLogger(__name__)
 
 UPLOAD_PROMPT = (
-    "🎙 أرسل ملفك الصوتي الآن (WAV أو MP3، حتى 50MB)."
+    "🎙 أرسل ملفك الصوتي الآن (WAV أو MP3، حتى 100MB)."
 )
 SUPPORT_MSG = (
     "🆘 الدعم الفني\n\n"

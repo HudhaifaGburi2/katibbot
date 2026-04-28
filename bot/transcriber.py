@@ -20,6 +20,18 @@ RETRY_DELAY_SECONDS = 3
 REQUEST_TIMEOUT = (15, 600)  # (connect, read) — long read for big chunks
 
 
+class QuotaExceededError(RuntimeError):
+    """Raised when ElevenLabs rejects a request for lacking credits.
+
+    Distinct from transient errors so the driver can skip remaining chunks
+    instead of burning retries that will all fail identically.
+    """
+
+
+class AuthError(RuntimeError):
+    """Raised when ElevenLabs rejects the API key (non-quota auth failure)."""
+
+
 @dataclass
 class ChunkResult:
     """The outcome of transcribing a single chunk."""
@@ -54,8 +66,15 @@ def _post_chunk(
             timeout=REQUEST_TIMEOUT,
         )
     if resp.status_code >= 400:
+        body = resp.text[:500]
+        # Classify terminal auth/billing errors so the caller can short-circuit
+        # retries (they'll all fail for the same reason).
+        if resp.status_code in (401, 402, 403):
+            if "quota_exceeded" in body or "insufficient" in body.lower():
+                raise QuotaExceededError(f"ElevenLabs quota exceeded: {body}")
+            raise AuthError(f"ElevenLabs auth error {resp.status_code}: {body}")
         raise RuntimeError(
-            f"ElevenLabs API {resp.status_code}: {resp.text[:300]}"
+            f"ElevenLabs API {resp.status_code}: {body}"
         )
     return resp.json()
 
@@ -123,6 +142,16 @@ def _transcribe_one(
                 duration_seconds=duration,
                 success=True,
             )
+        except (QuotaExceededError, AuthError) as exc:
+            # Terminal errors: retrying will not help — same key, same quota.
+            log.error("Chunk %d: terminal error (no retry): %s", index, exc)
+            return ChunkResult(
+                index=index,
+                text="",
+                duration_seconds=0.0,
+                success=False,
+                error=str(exc),
+            )
         except Exception as exc:  # noqa: BLE001 — log all and decide retry
             last_error = str(exc)
             log.warning(
@@ -170,6 +199,7 @@ def transcribe_chunks(
 
     results: List[ChunkResult] = []
     completed = 0
+    terminal_reason: Optional[str] = None
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {
             pool.submit(
@@ -186,11 +216,39 @@ def transcribe_chunks(
             res = fut.result()
             results.append(res)
             completed += 1
+            # If a chunk failed with a quota/auth error, every other chunk
+            # will fail the same way — cancel the rest to save time/logs.
+            if not res.success and res.error and (
+                "quota_exceeded" in res.error or "auth error" in res.error.lower()
+            ):
+                terminal_reason = res.error
+                for pending in futures:
+                    pending.cancel()
+                log.error(
+                    "Aborting remaining chunks due to terminal error: %s",
+                    res.error.split("\n", 1)[0],
+                )
             if on_progress is not None:
                 try:
                     on_progress(completed, len(chunks), res)
                 except Exception as exc:  # noqa: BLE001 — never fail the pipeline
                     log.warning("on_progress callback raised: %s", exc)
+            if terminal_reason is not None:
+                break
+
+    # Mark any chunks we never got to as failed with the same terminal reason
+    # so the merger / UI can report accurately.
+    seen = {r.index for r in results}
+    if terminal_reason is not None:
+        for idx, _ in enumerate(chunks, start=1):
+            if idx not in seen:
+                results.append(ChunkResult(
+                    index=idx,
+                    text="",
+                    duration_seconds=0.0,
+                    success=False,
+                    error=terminal_reason,
+                ))
 
     results.sort(key=lambda r: r.index)
     return results

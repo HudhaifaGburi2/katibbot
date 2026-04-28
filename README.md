@@ -6,7 +6,7 @@ Arabic-first (RTL) UX and one-click deployment on **Railway**.
 
 ## ✨ Features
 
-- Accepts WAV / MP3 (up to 50 MB via Telegram bot API) and voice notes.
+- Accepts WAV / MP3 (up to 100 MB via Telegram bot API) and voice notes.
 - Audio preprocessing pipeline (powered by `pydub` + `ffmpeg`):
   - Down-mixes to **16 kHz mono WAV**.
   - Strips silences longer than 2 s to cut API costs.
@@ -158,7 +158,7 @@ MTProto can download files up to **2 GB** with no Bot-API restrictions.
   (signed in with the **same BotFather token**) to fetch the message's
   media via MTProto.
 - All other interactions (sending the transcript files, progress edits,
-  etc.) stay on the Bot API — they're well under the 50 MB upload cap.
+  etc.) stay on the Bot API — they're well under the 100 MB upload cap.
 
 ### One-time setup
 
@@ -185,7 +185,7 @@ for files ≤ 20 MB and shows a clear Arabic message for larger ones.
 | Scenario | User sees |
 |---|---|
 | Unsupported format | ❌ صيغة الملف غير مدعومة |
-| File > 50 MB | ⚠️ حجم الملف كبير جداً |
+| File > 100 MB | ⚠️ حجم الملف كبير جداً |
 | API failure after retries | 🔄 خطأ في معالجة الجزء N |
 | Empty transcript | 🔇 لم يتم اكتشاف أي كلام |
 | ffmpeg missing on host | ⚠️ خطأ في إعدادات الخادم |
