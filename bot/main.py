@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import logging
+import os
+import signal
 import sys
 
 from telegram import BotCommand
+from telegram.error import Conflict
 from telegram.ext import (
     Application,
     ApplicationBuilder,
@@ -16,6 +19,7 @@ from telegram.ext import (
 )
 
 from .callbacks import on_callback
+from .mtproto import shutdown_client as shutdown_mtproto
 from .handlers import (
     cmd_cancel,
     cmd_help,
@@ -49,12 +53,65 @@ BOT_COMMANDS = [
 
 
 async def _on_startup(app: Application) -> None:
-    """Register slash commands and run startup chores."""
+    """Register slash commands, clear any stale webhook, and run startup chores."""
+    # Step A: Ensure no other poller/webhook is attached to this token.
+    # If a previous deploy left a webhook set, long-polling would fight it.
+    try:
+        await app.bot.delete_webhook(drop_pending_updates=True)
+        log.info("Cleared any existing webhook and pending updates.")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("delete_webhook failed (non-fatal): %s", exc)
+
     await app.bot.set_my_commands(BOT_COMMANDS)
     settings = app.bot_data["settings"]
     purge_old_outputs(settings.output_dir, settings.output_retention_hours)
     log.info("Bot started. Commands registered. Output retention=%dh",
              settings.output_retention_hours)
+    if settings.telegram_api_id and settings.telegram_api_hash:
+        log.info("MTProto fallback is configured (files up to 2 GB supported).")
+    else:
+        log.warning(
+            "MTProto not configured: TELEGRAM_API_ID/TELEGRAM_API_HASH are "
+            "missing. Files larger than 20 MB will be rejected."
+        )
+
+
+async def _on_shutdown(app: Application) -> None:
+    """Graceful cleanup — disconnect the Telethon MTProto client if started."""
+    await shutdown_mtproto()
+
+
+async def _error_handler(
+    update: object, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Global error handler — exits on persistent polling conflicts.
+
+    ``telegram.error.Conflict`` means another process is polling the same
+    bot token (e.g. a local dev run while the Railway deploy is live, or two
+    Railway replicas). We track consecutive conflicts and exit the process
+    after a short grace period so the platform surfaces a clear failure
+    instead of silently restart-looping.
+    """
+    err = context.error
+    if isinstance(err, Conflict):
+        count = context.application.bot_data.get("conflict_count", 0) + 1
+        context.application.bot_data["conflict_count"] = count
+        log.error(
+            "Polling conflict (#%d): another instance is using this "
+            "TELEGRAM_BOT_TOKEN. Stop all other bot processes / webhooks.",
+            count,
+        )
+        # After ~5 conflicts (~2–3 minutes) stop the process so the
+        # orchestrator (Railway) can restart us cleanly once the other
+        # instance is gone, instead of spamming errors forever.
+        if count >= 5:
+            log.critical(
+                "Exiting due to persistent getUpdates Conflict. Ensure only "
+                "one bot instance is running with this token."
+            )
+            os.kill(os.getpid(), signal.SIGTERM)
+        return
+    log.exception("Unhandled error while processing update %r: %s", update, err)
 
 
 async def _periodic_cleanup(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -82,6 +139,7 @@ def build_application() -> Application:
         ApplicationBuilder()
         .token(settings.telegram_token)
         .post_init(_on_startup)
+        .post_shutdown(_on_shutdown)
         .build()
     )
     app.bot_data["settings"] = settings
@@ -110,6 +168,9 @@ def build_application() -> Application:
 
     # Step 5: Inline button callbacks.
     app.add_handler(CallbackQueryHandler(on_callback))
+
+    # Step 5b: Global error handler (graceful Conflict handling).
+    app.add_error_handler(_error_handler)
 
     # Step 6: Hourly cleanup job. JobQueue requires the optional extra; if the
     # extra isn't installed we silently skip and rely on startup-time purge.

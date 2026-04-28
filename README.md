@@ -73,6 +73,23 @@ python -m bot.main
 Send any `.wav` / `.mp3` file (or voice note) to your bot and watch the
 progress bar update live.
 
+## ⚠️ Only **one** bot instance at a time
+
+Telegram rejects concurrent `getUpdates` callers with:
+
+```
+telegram.error.Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+```
+
+If you see this:
+
+- Stop any local `python -m bot.main` process while your Railway deploy is live.
+- Make sure Railway has only **one replica** of the service.
+- Don't set both a webhook and polling at the same time. (The bot auto-runs `deleteWebhook` on startup to prevent this.)
+- If a previous deploy crashed, wait ~60 s for Telegram to release the poller lease.
+
+The bot installs a global error handler that exits cleanly after several persistent conflicts so Railway can restart it once the duplicate is gone.
+
 ## 🛤 Railway deployment
 
 1. **Push** this repo to GitHub.
@@ -110,6 +127,10 @@ appears in clients even without manual BotFather configuration.
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | — | **Required.** From `@BotFather`. |
 | `ELEVENLABS_API_KEY` | — | **Required.** From ElevenLabs dashboard. |
+| `MAX_FILE_SIZE_MB` | `2000` | Max accepted upload size in MB (cap). |
+| `TELEGRAM_API_ID` | — | MTProto app id from `my.telegram.org`. Required for files > 20 MB. |
+| `TELEGRAM_API_HASH` | — | MTProto app hash. Required for files > 20 MB. |
+| `MTPROTO_SESSION_PATH` | `output/bot.session` | Telethon session file (put on Railway volume). |
 | `MAX_WORKERS` | `3` | Parallel transcription workers (2–3 recommended). |
 | `CHUNK_DURATION_MS` | `600000` | Chunk length in milliseconds (10 min). |
 | `SILENCE_THRESH_DBFS` | `-40` | Silence threshold for trimming. |
@@ -118,6 +139,46 @@ appears in clients even without manual BotFather configuration.
 | `TRANSCRIBE_LANGUAGE` | `ar` | ISO-639-1 hint passed to Scribe. |
 | `INPUT_DIR` / `CHUNKS_DIR` / `OUTPUT_DIR` | `input` / `chunks` / `output` | Working directories. |
 | `LOG_LEVEL` | `INFO` | Python logging level. |
+
+## 📦 Large-file support via MTProto (up to 2 GB)
+
+The cloud **Bot API** caps downloads at ~20 MB. To handle bigger audio
+files we use Telegram's native [MTProto protocol](https://core.telegram.org/mtproto)
+through [Telethon](https://docs.telethon.dev). Bots authenticated over
+MTProto can download files up to **2 GB** with no Bot-API restrictions.
+
+### How it works
+
+- python-telegram-bot keeps handling commands, inline keyboards, and the
+  full Arabic UX exactly as before.
+- When an incoming file is **≤ 20 MB**, it's downloaded over the regular
+  HTTPS Bot API.
+- When a file is **> 20 MB**, the handler transparently calls
+  `bot/mtproto.py` → `download_large_media()`, which uses Telethon
+  (signed in with the **same BotFather token**) to fetch the message's
+  media via MTProto.
+- All other interactions (sending the transcript files, progress edits,
+  etc.) stay on the Bot API — they're well under the 50 MB upload cap.
+
+### One-time setup
+
+1. Visit **https://my.telegram.org → API development tools** with any
+   personal Telegram account.
+2. Create an app — Telegram will give you a numeric **`api_id`** and a
+   string **`api_hash`**. These identify *your application*, not a user;
+   the bot itself still authenticates with its BotFather token.
+3. Add to your environment (locally and on Railway):
+   ```
+   TELEGRAM_API_ID=123456
+   TELEGRAM_API_HASH=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+   MTPROTO_SESSION_PATH=/app/output/bot.session   # on Railway volume
+   ```
+4. The first run creates the Telethon session file at the path above.
+   Mount that path on Railway's persistent volume so subsequent restarts
+   skip the auth round-trip.
+
+If `TELEGRAM_API_ID`/`TELEGRAM_API_HASH` are missing, the bot still works
+for files ≤ 20 MB and shows a clear Arabic message for larger ones.
 
 ## 🛡 Error handling
 

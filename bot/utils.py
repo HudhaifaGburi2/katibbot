@@ -23,6 +23,9 @@ class Settings:
 
     telegram_token: str
     elevenlabs_api_key: str
+    telegram_api_id: int
+    telegram_api_hash: str
+    mtproto_session_path: Path
     max_workers: int
     chunk_duration_ms: int
     silence_thresh_dbfs: int
@@ -45,9 +48,15 @@ def _get_int(name: str, default: int) -> int:
 
 def load_settings() -> Settings:
     """Load and validate runtime settings from the environment."""
+    default_output = Path(os.getenv("OUTPUT_DIR", "output")).resolve()
     settings = Settings(
         telegram_token=os.getenv("TELEGRAM_BOT_TOKEN", ""),
         elevenlabs_api_key=os.getenv("ELEVENLABS_API_KEY", ""),
+        telegram_api_id=_get_int("TELEGRAM_API_ID", 0),
+        telegram_api_hash=os.getenv("TELEGRAM_API_HASH", ""),
+        mtproto_session_path=Path(
+            os.getenv("MTPROTO_SESSION_PATH", str(default_output / "bot.session"))
+        ).resolve(),
         max_workers=_get_int("MAX_WORKERS", 3),
         chunk_duration_ms=_get_int("CHUNK_DURATION_MS", 600_000),
         silence_thresh_dbfs=_get_int("SILENCE_THRESH_DBFS", -40),

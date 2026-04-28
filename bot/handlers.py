@@ -15,6 +15,11 @@ from telegram.ext import ContextTypes
 from . import keyboards as kb
 from . import messages_ar as M
 from .merger import merge_results
+from .mtproto import (
+    BOT_API_DOWNLOAD_LIMIT_BYTES,
+    MTProtoUnavailable,
+    download_large_media,
+)
 from .pipeline import SUPPORTED_EXTENSIONS, prepare_audio
 from .transcriber import ChunkResult, transcribe_chunks
 from .utils import (
@@ -29,7 +34,13 @@ from .utils import (
 
 log = logging.getLogger(__name__)
 
-MAX_TG_BOT_FILE_BYTES = 50 * 1024 * 1024  # Telegram bot API hard limit
+def _max_upload_bytes() -> int:
+    """Configurable max upload size (MB). Default 2000 MB (MTProto ceiling)."""
+    import os
+    try:
+        return int(os.getenv("MAX_FILE_SIZE_MB", "2000")) * 1024 * 1024
+    except ValueError:
+        return 2000 * 1024 * 1024
 
 # ---------------------------------------------------------------------------
 # Per-chat job state (kept in-memory; bot is single-process).
@@ -205,9 +216,13 @@ async def handle_audio(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             reply_markup=kb.error_keyboard(),
         )
         return
-    if file_size and file_size > MAX_TG_BOT_FILE_BYTES:
+    max_bytes = _max_upload_bytes()
+    if file_size and file_size > max_bytes:
         await chat.send_message(
-            M.ERR_FILE_TOO_LARGE.format(size_mb=human_size_mb(file_size)),
+            M.ERR_FILE_TOO_LARGE.format(
+                size_mb=human_size_mb(file_size),
+                limit_mb=int(max_bytes / (1024 * 1024)),
+            ),
             reply_markup=kb.error_keyboard(),
         )
         return
@@ -246,10 +261,26 @@ async def handle_audio(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     )
 
     # Step 5: Download the file from Telegram to local disk.
+    # The cloud Bot API caps downloads at ~20 MB. For anything larger we
+    # transparently fall back to MTProto via Telethon, which lets bots
+    # fetch files up to 2 GB.
     try:
         await chat.send_chat_action(ChatAction.TYPING)
-        tg_file = await context.bot.get_file(media.file_id)
-        await tg_file.download_to_drive(custom_path=str(input_path))
+        if file_size and file_size > BOT_API_DOWNLOAD_LIMIT_BYTES:
+            log.info(
+                "Job %s: file %s bytes exceeds Bot API limit; using MTProto.",
+                job_id,
+                file_size,
+            )
+            await download_large_media(
+                settings,
+                chat_id=chat.id,
+                message_id=msg.message_id,
+                dest_path=input_path,
+            )
+        else:
+            tg_file = await context.bot.get_file(media.file_id)
+            await tg_file.download_to_drive(custom_path=str(input_path))
         log.info(
             "Job %s: downloaded %s (%s bytes) for user %s",
             job_id,
@@ -257,6 +288,18 @@ async def handle_audio(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             file_size,
             user_id,
         )
+    except MTProtoUnavailable as exc:
+        log.error("MTProto fallback unavailable: %s", exc)
+        await chat.send_message(
+            "⚠️ هذا الملف يتجاوز حد Telegram Bot API (20MB).\n\n"
+            "لتفعيل تحميل الملفات الكبيرة، يجب على المسؤول إضافة "
+            "<code>TELEGRAM_API_ID</code> و <code>TELEGRAM_API_HASH</code> "
+            "من https://my.telegram.org إلى متغيرات البيئة.",
+            reply_markup=kb.error_keyboard(),
+            parse_mode=ParseMode.HTML,
+        )
+        _set_job(context, None)
+        return
     except Exception as exc:  # noqa: BLE001
         log.exception("Download failed: %s", exc)
         await chat.send_message(M.ERR_GENERAL, reply_markup=kb.error_keyboard())
