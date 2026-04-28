@@ -1,0 +1,12 @@
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+startCommand = "python -m bot.main"
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10
+
+# Mount a Railway volume in the dashboard at the path below to persist
+# transcripts (output/) across deploys and restarts.
+#   Volume mount path: /app/output
