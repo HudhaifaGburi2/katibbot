@@ -58,7 +58,6 @@ class JobState:
     cancelled: bool = False
     output_dir: Optional[Path] = None
     txt_path: Optional[Path] = None
-    json_path: Optional[Path] = None
     extras: dict = field(default_factory=dict)
 
 
@@ -117,7 +116,7 @@ async def cmd_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         M.SETTINGS_MSG.format(
             language=M.LANG_AR if s.transcribe_language == "ar" else s.transcribe_language,
             silence=M.ENABLED,
-            output_format="TXT + JSON",
+            output_format="TXT",
             retention=s.output_retention_hours,
         ),
         reply_markup=kb.settings_keyboard(),
@@ -429,7 +428,7 @@ async def handle_audio(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     for r in failed:
         await chat.send_message(M.ERR_API_CHUNK.format(chunk_n=r.index))
 
-    # Step 9: Merge results into TXT + JSON.
+    # Step 9: Merge results into the final TXT file.
     try:
         merged = await asyncio.to_thread(
             merge_results,
@@ -446,7 +445,6 @@ async def handle_audio(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         return
 
     job.txt_path = merged.txt_path
-    job.json_path = merged.json_path
 
     if merged.word_count == 0:
         await _safe_edit(progress_msg, M.ERR_NO_SPEECH, kb.error_keyboard())
@@ -475,17 +473,11 @@ async def handle_audio(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         with merged.txt_path.open("rb") as fh:
             await chat.send_document(
                 document=fh,
-                filename=f"transcript_{job_id}.txt",
-                caption="📄 transcript.txt",
-            )
-        with merged.json_path.open("rb") as fh:
-            await chat.send_document(
-                document=fh,
-                filename=f"transcript_{job_id}.json",
-                caption="🧾 transcript.json",
+                filename="تفريغ.txt",
+                caption="📄 تفريغ",
             )
     except Exception as exc:  # noqa: BLE001
-        log.warning("Failed to send transcript files: %s", exc)
+        log.warning("Failed to send transcript file: %s", exc)
 
     # Step 11: Cleanup chunk + input directories; keep output for retention.
     _cleanup_job_dirs(job, settings, keep_output=True)

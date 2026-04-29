@@ -67,7 +67,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             M.SETTINGS_MSG.format(
                 language=M.LANG_AR if s.transcribe_language == "ar" else s.transcribe_language,
                 silence=M.ENABLED,
-                output_format="TXT + JSON",
+                output_format="TXT",
                 retention=s.output_retention_hours,
             ),
             reply_markup=kb.settings_keyboard(),
@@ -91,26 +91,23 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await chat.send_message(M.CANCELLED_MSG)
         return
 
-    # Step 4: Re-download buttons after a successful job: dl:txt:<id> / dl:json:<id>.
+    # Step 4: Re-download button after a successful job: dl:txt:<id>.
     if data.startswith("dl:"):
         try:
-            _, kind, job_id = data.split(":", 2)
+            _, _kind, job_id = data.split(":", 2)
         except ValueError:
             return
         settings = _get_settings(context)
         user_id = update.effective_user.id if update.effective_user else 0
         out_dir = settings.output_dir / f"user_{user_id}" / job_id
-        path = out_dir / ("transcript.txt" if kind == "txt" else "transcript.json")
+        path = out_dir / "تفريغ.txt"
         if not path.exists():
             await chat.send_message(
                 "⚠️ لم يعد الملف متاحاً. ربما انتهت مدة الاحتفاظ."
             )
             return
         with path.open("rb") as fh:
-            await chat.send_document(
-                document=fh,
-                filename=f"{path.stem}_{job_id}{path.suffix}",
-            )
+            await chat.send_document(document=fh, filename="تفريغ.txt")
         return
 
     log.debug("Unhandled callback data: %s", data)

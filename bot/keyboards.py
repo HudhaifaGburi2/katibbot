@@ -38,10 +38,7 @@ def cancel_keyboard() -> InlineKeyboardMarkup:
 def completion_keyboard(job_id: str) -> InlineKeyboardMarkup:
     """Buttons shown when transcription is complete."""
     return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton("📥 تحميل النص (TXT)", callback_data=f"dl:txt:{job_id}"),
-            InlineKeyboardButton("📥 تحميل JSON", callback_data=f"dl:json:{job_id}"),
-        ],
+        [InlineKeyboardButton("📥 تحميل التفريغ", callback_data=f"dl:txt:{job_id}")],
         [InlineKeyboardButton("🎵 رفع ملف صوتي جديد", callback_data="upload")],
     ])
 
