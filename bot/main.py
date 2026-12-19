@@ -5,6 +5,7 @@ import logging
 import os
 import signal
 import sys
+import time
 
 from telegram import BotCommand
 from telegram.error import Conflict
@@ -19,6 +20,7 @@ from telegram.ext import (
 )
 
 from .callbacks import on_callback
+from .health import HealthServer
 from .mtproto import shutdown_client as shutdown_mtproto
 from .handlers import (
     cmd_cancel,
@@ -38,6 +40,11 @@ from .utils import (
 )
 
 log = logging.getLogger(__name__)
+
+# Exit only when polling conflicts last this long; a conflict-free gap of
+# CONFLICT_RESET_GAP_SECONDS ends the current conflict.
+CONFLICT_EXIT_AFTER_SECONDS = 120
+CONFLICT_RESET_GAP_SECONDS = 60
 
 
 # Step 1: Localized slash-command list registered with BotFather on startup.
@@ -75,9 +82,23 @@ async def _on_startup(app: Application) -> None:
             "missing. Files larger than 20 MB will be rejected."
         )
 
+    # Step B: Health endpoint for platform health checks (e.g. Coolify).
+    if settings.health_port > 0:
+        health = HealthServer(settings.health_port, lambda: _is_polling(app))
+        await health.start()
+        app.bot_data["health_server"] = health
+
+
+def _is_polling(app: Application) -> bool:
+    """True once the bot is started and fetching updates from Telegram."""
+    return bool(app.running and app.updater is not None and app.updater.running)
+
 
 async def _on_shutdown(app: Application) -> None:
-    """Graceful cleanup — disconnect the Telethon MTProto client if started."""
+    """Graceful cleanup — stop the health endpoint and MTProto client."""
+    health = app.bot_data.pop("health_server", None)
+    if health is not None:
+        await health.stop()
     await shutdown_mtproto()
 
 
@@ -87,24 +108,29 @@ async def _error_handler(
     """Global error handler — exits on persistent polling conflicts.
 
     ``telegram.error.Conflict`` means another process is polling the same
-    bot token (e.g. a local dev run while the Railway deploy is live, or two
-    Railway replicas). We track consecutive conflicts and exit the process
-    after a short grace period so the platform surfaces a clear failure
-    instead of silently restart-looping.
+    bot token (e.g. a local dev run while the deploy is live, or two
+    replicas). Short overlaps are normal during rolling deploys (old and new
+    container poll together for a few seconds), so we only exit once
+    conflicts have persisted for CONFLICT_EXIT_AFTER_SECONDS. The platform
+    then surfaces a clear failure instead of silently restart-looping.
     """
     err = context.error
     if isinstance(err, Conflict):
-        count = context.application.bot_data.get("conflict_count", 0) + 1
-        context.application.bot_data["conflict_count"] = count
+        data = context.application.bot_data
+        now = time.monotonic()
+        last = data.get("conflict_last")
+        # Polling retries back off to at most 30s, so a longer gap means the
+        # previous conflict ended and this is a new one.
+        if last is None or now - last > CONFLICT_RESET_GAP_SECONDS:
+            data["conflict_since"] = now
+        data["conflict_last"] = now
+        persisted = now - data["conflict_since"]
         log.error(
-            "Polling conflict (#%d): another instance is using this "
-            "TELEGRAM_BOT_TOKEN. Stop all other bot processes / webhooks.",
-            count,
+            "Polling conflict (ongoing for %.0fs): another instance is using "
+            "this TELEGRAM_BOT_TOKEN. Stop all other bot processes / webhooks.",
+            persisted,
         )
-        # After ~5 conflicts (~2–3 minutes) stop the process so the
-        # orchestrator (Railway) can restart us cleanly once the other
-        # instance is gone, instead of spamming errors forever.
-        if count >= 5:
+        if persisted >= CONFLICT_EXIT_AFTER_SECONDS:
             log.critical(
                 "Exiting due to persistent getUpdates Conflict. Ensure only "
                 "one bot instance is running with this token."

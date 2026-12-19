@@ -36,6 +36,7 @@ class Settings:
     chunks_dir: Path
     output_dir: Path
     log_level: str
+    health_port: int
 
 
 def _get_int(name: str, default: int) -> int:
@@ -67,6 +68,7 @@ def load_settings() -> Settings:
         chunks_dir=Path(os.getenv("CHUNKS_DIR", "chunks")).resolve(),
         output_dir=Path(os.getenv("OUTPUT_DIR", "output")).resolve(),
         log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
+        health_port=_get_int("HEALTH_PORT", 3000),
     )
     return settings
 

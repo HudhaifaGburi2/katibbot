@@ -1,8 +1,9 @@
 FROM python:3.11-slim
 
-# Install ffmpeg (required by pydub) and minimal build tooling.
+# Install ffmpeg (required by pydub) and curl (used by platform health
+# checks such as Coolify's to probe the health endpoint).
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+ && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
 
 ENV PYTHONUNBUFFERED=1 \
@@ -26,5 +27,8 @@ ENV INPUT_DIR=/app/input \
     CHUNKS_DIR=/app/chunks \
     OUTPUT_DIR=/app/output
 
-# Pure bot process — no HTTP port to expose.
+# Health endpoint (bot/health.py): 200 while polling Telegram, 503 otherwise.
+# Set HEALTH_PORT to change the port, or to 0 to disable it.
+EXPOSE 3000
+
 CMD ["python", "-m", "bot.main"]

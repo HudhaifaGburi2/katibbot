@@ -88,7 +88,7 @@ If you see this:
 - Don't set both a webhook and polling at the same time. (The bot auto-runs `deleteWebhook` on startup to prevent this.)
 - If a previous deploy crashed, wait ~60 s for Telegram to release the poller lease.
 
-The bot installs a global error handler that exits cleanly after several persistent conflicts so Railway can restart it once the duplicate is gone.
+The bot installs a global error handler that exits cleanly once conflicts have persisted for about 2 minutes, so the platform can restart it once the duplicate is gone. Brief overlaps during rolling deploys are tolerated.
 
 ## 🛤 Railway deployment
 
@@ -139,6 +139,7 @@ appears in clients even without manual BotFather configuration.
 | `TRANSCRIBE_LANGUAGE` | `ar` | ISO-639-1 hint passed to Scribe. |
 | `INPUT_DIR` / `CHUNKS_DIR` / `OUTPUT_DIR` | `input` / `chunks` / `output` | Working directories. |
 | `LOG_LEVEL` | `INFO` | Python logging level. |
+| `HEALTH_PORT` | `3000` | Port of the HTTP health endpoint: `200` while polling Telegram, `503` otherwise (any path). `0` disables it. |
 
 ## 📦 Large-file support via MTProto (up to 2 GB)
 
