@@ -1,0 +1,13 @@
+Prepare this project for deployment on my self-hosted Coolify (v4.7, Dockerfile build, deploys from main). I add all env vars in Coolify myself: don't ask me for secret values, and never use real tokens or keys in tests (use dummy values and fake servers).
+
+1. Dockerfile: builds and runs the app with CMD, installs curl in the final image (Coolify's health check needs curl or wget), EXPOSEs the app's port, and the app shuts down cleanly on SIGTERM.
+2. Health: if the app already serves HTTP, make sure GET / returns 200 without auth. If it has no web server (bot or worker), add a tiny in-process one on HEALTH_PORT (default 3000, 0 turns it off): it answers any path, returns 200 only while the app is really working (e.g. polling or connected) and 503 while starting or stopping, and a busy port only logs a warning.
+3. Rolling deploys: Coolify starts the new container before stopping the old one. If only one instance may run at a time (e.g. Telegram polling returns 409 Conflict), tolerate a short overlap of about 2 minutes instead of exiting.
+4. Config: every setting comes from env vars; .env is gitignored; .env.example lists every variable with placeholder values only; document them in the README.
+5. Data: find what must survive redeploys (databases, sessions, uploads, outputs), make those paths configurable, and keep them under one directory I can mount as a volume.
+6. Verify: docker build, then run the image with dummy env vars and Coolify's exact check as --health-cmd:
+   curl -s -X GET -f http://localhost:<port>/ > /dev/null || wget -q -O- http://localhost:<port>/ > /dev/null || exit 1
+   The container must turn "healthy" and `docker stop` must exit 0. Remove the test container and image afterwards.
+7. Commit on a branch, push it, and ask me before pushing to main.
+
+Finish with a short checklist of what I set in Coolify: Exposed ports, Healthcheck path and port, Persistent Storage destination paths, and the env var names to add under Environment Variables → Production, marking which are secrets (runtime only, not build time).
