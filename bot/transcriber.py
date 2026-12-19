@@ -17,7 +17,10 @@ ELEVENLABS_STT_URL = "https://api.elevenlabs.io/v1/speech-to-text"
 DEFAULT_MODEL_ID = "scribe_v1"
 RETRY_ATTEMPTS = 2  # additional retries after initial attempt → 3 tries total max
 RETRY_DELAY_SECONDS = 3
-REQUEST_TIMEOUT = (15, 600)  # (connect, read) — long read for big chunks
+# (connect, read). requests keeps the connect value on the socket until the
+# request body is fully sent, so it is also the deadline for uploading a
+# ~19 MB chunk: it has to cover slow uplinks, not just the TCP handshake.
+REQUEST_TIMEOUT = (900, 600)
 
 
 class QuotaExceededError(RuntimeError):
