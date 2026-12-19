@@ -164,7 +164,9 @@ def build_application() -> Application:
         | filters.Document.FileExtension("wav")
         | filters.Document.FileExtension("mp3")
     )
-    app.add_handler(MessageHandler(audio_filter, handle_audio))
+    # Non-blocking: a job takes minutes, and a blocking handler would hold up
+    # every other update (commands, the Cancel button) until it finished.
+    app.add_handler(MessageHandler(audio_filter, handle_audio, block=False))
 
     # Step 5: Inline button callbacks.
     app.add_handler(CallbackQueryHandler(on_callback))

@@ -89,6 +89,7 @@ def _transcribe_one(
     *,
     language: str,
     output_dir: Path,
+    should_cancel: Optional[Callable[[], bool]] = None,
 ) -> ChunkResult:
     """Transcribe a single chunk with retry + on-disk caching."""
     cache_path = output_dir / f"chunk_{index}.json"
@@ -113,6 +114,15 @@ def _transcribe_one(
     last_error: Optional[str] = None
     started = time.time()
     for attempt in range(RETRY_ATTEMPTS + 1):
+        if should_cancel is not None and should_cancel():
+            log.info("Chunk %d: skipped, job cancelled.", index)
+            return ChunkResult(
+                index=index,
+                text="",
+                duration_seconds=0.0,
+                success=False,
+                error="cancelled",
+            )
         try:
             log.info(
                 "Chunk %d: sending to Scribe (attempt %d).", index, attempt + 1
@@ -182,6 +192,7 @@ def transcribe_chunks(
     max_workers: int = 3,
     language: str = "ar",
     on_progress: Optional[Callable[[int, int, ChunkResult], None]] = None,
+    should_cancel: Optional[Callable[[], bool]] = None,
 ) -> List[ChunkResult]:
     """Transcribe all chunks in parallel and return results sorted by index.
 
@@ -190,6 +201,8 @@ def transcribe_chunks(
     chunks : ordered list of chunk paths (chunk_1.wav, chunk_2.wav, ...).
     on_progress : callable invoked as ``(completed, total, result)`` after each
         chunk finishes. Useful for live Telegram progress updates.
+    should_cancel : polled before each request; once it returns True, chunks
+        not yet sent are skipped (requests already in flight still finish).
     """
     if not chunks:
         return []
@@ -212,6 +225,7 @@ def transcribe_chunks(
                 idx,
                 language=language,
                 output_dir=output_dir,
+                should_cancel=should_cancel,
             ): idx
             for idx, path in enumerate(chunks, start=1)
         }

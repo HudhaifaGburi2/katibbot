@@ -34,6 +34,11 @@ from .utils import (
 
 log = logging.getLogger(__name__)
 
+# Jobs run one at a time, in arrival order: decoding an hour of audio takes
+# over 1 GB of RAM, so concurrent jobs would multiply that.
+_job_slot = asyncio.Lock()
+
+
 def _max_upload_bytes() -> int:
     """Configurable max upload size (MB). Default 2000 MB (MTProto ceiling)."""
     import os
@@ -185,7 +190,17 @@ async def cmd_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 # Audio handler (the main pipeline driver)
 # ---------------------------------------------------------------------------
 async def handle_audio(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Receive an audio/voice message and run the full pipeline."""
+    """Receive an audio/voice message and run it through the pipeline.
+
+    Registered as a non-blocking handler, so commands and button presses
+    (including Cancel) are served while a job is running.
+    """
+    async with _job_slot:
+        await _run_job(update, context)
+
+
+async def _run_job(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Validate, download, preprocess, transcribe, and deliver one audio file."""
     msg = update.effective_message
     if msg is None:
         return
@@ -305,6 +320,13 @@ async def handle_audio(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         _set_job(context, None)
         return
 
+    # Cancelled during the download (via /cancel): stop before the heavy
+    # preprocessing step. The user was already told when they cancelled.
+    if job.cancelled:
+        _cleanup_job_dirs(job, settings, keep_output=False)
+        _set_job(context, None)
+        return
+
     # Step 6: Run the blocking preprocessing pipeline in a worker thread.
     progress_msg: Message = await chat.send_message(
         M.PREPARING_MSG, reply_markup=kb.cancel_keyboard()
@@ -365,6 +387,8 @@ async def handle_audio(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
     def on_progress(completed: int, total: int, _result: ChunkResult) -> None:
         """Thread-safe progress reporter that schedules a Telegram edit."""
+        if job.cancelled:
+            return  # the cancelled notice replaces the progress bar
         job.completed_chunks = completed
         next_idx = min(completed + 1, total)
         text = M.PROCESSING_MSG.format(
@@ -392,6 +416,7 @@ async def handle_audio(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             max_workers=settings.max_workers,
             language=settings.transcribe_language,
             on_progress=on_progress,
+            should_cancel=lambda: job.cancelled,
         )
     except Exception as exc:  # noqa: BLE001
         log.exception("Transcription driver failed: %s", exc)
